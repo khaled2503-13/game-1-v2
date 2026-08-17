@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Arcane Rift</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#090b18;color:#fff;font-family:Inter,system-ui,Segoe UI,sans-serif}
+  canvas{display:block;width:100vw;height:100vh;image-rendering:auto}
+  #ui{position:fixed;inset:0;pointer-events:none}
+  .top{position:absolute;left:20px;top:18px;width:310px}
+  .label{font-size:12px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;opacity:.8}
+  .bar{height:17px;background:#171a2d;border:2px solid #373c61;border-radius:99px;overflow:hidden;margin:5px 0 10px;box-shadow:0 0 20px #0008}
+  .fill{height:100%;transition:width .12s}
+  #hp{background:linear-gradient(90deg,#ff3859,#ff7a55)}
+  #mana{background:linear-gradient(90deg,#5c7cff,#b16cff)}
+  #stats{font-size:13px;opacity:.85}
+  #spells{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);display:flex;gap:9px}
+  .spell{width:82px;height:66px;border:2px solid #3b416b;background:#101326dd;border-radius:12px;text-align:center;padding:7px;box-shadow:0 8px 30px #0008}
+  .spell.active{border-color:#c6b2ff;box-shadow:0 0 18px #9d7cff88}
+  .spell b{font-size:22px;display:block}
+  .spell small{font-size:10px;opacity:.75}
+  #message{position:absolute;left:50%;top:10%;transform:translateX(-50%);font-size:28px;font-weight:900;text-shadow:0 3px 15px #000;opacity:0;transition:opacity .2s}
+  #help{position:absolute;right:20px;top:18px;text-align:right;font-size:12px;line-height:1.6;opacity:.7}
+  #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#050611dd;z-index:5}
+  .panel{width:min(600px,92vw);padding:36px;border:1px solid #454b78;background:linear-gradient(145deg,#151936,#0c0e1d);border-radius:22px;box-shadow:0 30px 100px #000}
+  h1{font-size:48px;margin:0 0 4px;background:linear-gradient(90deg,#8ea2ff,#e5b7ff);color:transparent;background-clip:text}
+  h2{margin:0 0 14px;font-size:18px;opacity:.75}
+  p{line-height:1.6;opacity:.8}
+  button{pointer-events:auto;border:0;border-radius:12px;padding:13px 20px;font-weight:900;font-size:15px;background:#8467ff;color:white;cursor:pointer;box-shadow:0 8px 25px #6b50dd55}
+  button:hover{filter:brightness(1.15)}
+  #gameover{display:none}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="ui">
+  <div class="top">
+    <div class="label">Vitality</div><div class="bar"><div id="hp" class="fill"></div></div>
+    <div class="label">Arcana</div><div class="bar"><div id="mana" class="fill"></div></div>
+    <div id="stats">Room 1 • 0 shards • 100 HP</div>
+  </div>
+  <div id="help">WASD / Arrow Keys — Move<br>Mouse — Aim • Left Click — Cast<br>Space — Blink Dash • 1–4 — Spells</div>
+  <div id="message"></div>
+  <div id="spells">
+    <div class="spell active"><b>✦</b><small>1 • Ember Bolt</small></div>
+    <div class="spell"><b>❄</b><small>2 • Frost Ring</small></div>
+    <div class="spell"><b>⚡</b><small>3 • Arc Lance</small></div>
+    <div class="spell"><b>☄</b><small>4 • Meteor</small></div>
+  </div>
+</div>
+
+<div id="overlay">
+  <div class="panel" id="start">
+    <h1>ARCANE RIFT</h1>
+    <h2>A fast original top-down wizard roguelite</h2>
+    <p>Fight through procedurally varied chambers, collect arcane shards, and choose your spell carefully. Inspired by the feel of magical action roguelites, but using original mechanics and visuals.</p>
+    <button id="startBtn">ENTER THE RIFT</button>
+  </div>
+  <div class="panel" id="gameover">
+    <h1>RIFT COLLAPSED</h1>
+    <h2 id="final"></h2>
+    <p>Press restart and see how far you can get.</p>
+    <button id="restartBtn">RESTART</button>
+  </div>
+</div>
+
+<script>
+const c=document.getElementById('game'),ctx=c.getContext('2d');
+let W,H,dpr;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*dpr;c.height=H*dpr;c.style.width=W+'px';c.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+
+const keys={}, mouse={x:W/2,y:H/2,down:false};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(e.key.toLowerCase()))e.preventDefault(); if(e.key>='1'&&e.key<='4')selectSpell(+e.key-1); if(e.code==='Space'&&!e.repeat)dash()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+addEventListener('mousemove',e=>{mouse.x=e.clientX;mouse.y=e.clientY});
+addEventListener('mousedown',()=>mouse.down=true);addEventListener('mouseup',()=>mouse.down=false);
+
+const spells=[
+ {name:'Ember Bolt',cost:8,cd:.18,color:'#ff725e',fire(){let a=aim();projectile(a,8,560,18,'#ff725e',1)}},
+ {name:'Frost Ring',cost:22,cd:.65,color:'#7bdcff',fire(){burst(105,30,'#7bdcff',.8)}},
+ {name:'Arc Lance',cost:30,cd:.9,color:'#b78cff',fire(){let a=aim();projectile(a,12,760,48,'#b78cff',1.4)}},
+ {name:'Meteor',cost:48,cd:1.2,color:'#ffb35c',fire(){let a=aim();let x=player.x+Math.cos(a)*230,y=player.y+Math.sin(a)*230;effects.push({type:'meteor',x,y,t:0});setTimeout(()=>explode(x,y,105,95,'#ff9b52'),360)}}
+];
+let selected=0, cooldowns=[0,0,0,0];
+
+let player,enemies=[],shots=[],particles=[],effects=[],walls=[],room=1,shards=0,running=false,roomClearTimer=0,invuln=0;
+function reset(){
+ player={x:W/2,y:H/2,r:17,hp:100,maxHp:100,mana:100,maxMana:100,speed:245,dash:0};
+ enemies=[];shots=[];particles=[];effects=[];room=1;shards=0;cooldowns=[0,0,0,0];invuln=0;makeRoom();
+}
+function makeRoom(){
+ walls=[];
+ const pad=70;
+ // Decorative arena obstacles
+ for(let i=0;i<4+Math.min(room,4);i++){
+   let w=80+Math.random()*90,h=28+Math.random()*38,x=130+Math.random()*(W-260-w),y=120+Math.random()*(H-250-h);
+   if(Math.hypot(x+w/2-W/2,y+h/2-H/2)<150){i--;continue}
+   walls.push({x,y,w,h});
+ }
+ enemies=[];
+ let n=3+room*2;
+ for(let i=0;i<n;i++)spawnEnemy();
+ player.x=W/2;player.y=H/2;
+ toast(room===1?'THE RIFT AWAKENS':`CHAMBER ${room}`);
+}
+function spawnEnemy(){
+ let side=Math.floor(Math.random()*4),x,y;
+ if(side===0){x=40+Math.random()*(W-80);y=70}
+ if(side===1){x=40+Math.random()*(W-80);y=H-70}
+ if(side===2){x=70;y=90+Math.random()*(H-180)}
+ if(side===3){x=W-70;y=90+Math.random()*(H-180)}
+ let type=Math.random()<.28?'caster':Math.random()<.35?'brute':'seeker';
+ enemies.push({x,y,r:type==='brute'?24:17,hp:type==='brute'?95:45+room*5,maxHp:type==='brute'?95:45+room*5,type,speed:type==='brute'?55:type==='caster'?65:90,hit:0,shoot:1+Math.random()*1.5});
+}
+function selectSpell(i){selected=i;document.querySelectorAll('.spell').forEach((e,j)=>e.classList.toggle('active',j===i))}
+function aim(){return Math.atan2(mouse.y-player.y,mouse.x-player.x)}
+function projectile(a,speed,life,damage,color,scale=1){
+ shots.push({x:player.x+Math.cos(a)*24,y:player.y+Math.sin(a)*24,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,r:6*scale,life:life/1000,damage,color,enemy:false});
+}
+function enemyShot(e){
+ let a=Math.atan2(player.y-e.y,player.x-e.x);
+ shots.push({x:e.x,y:e.y,vx:Math.cos(a)*240,vy:Math.sin(a)*240,r:7,life:3,damage:10,color:'#ff4f8b',enemy:true});
+}
+function burst(rad,damage,color,slow){
+ effects.push({type:'ring',x:player.x,y:player.y,r:0,max:rad,t:.35,color});
+ for(const e of enemies){if(Math.hypot(e.x-player.x,e.y-player.y)<rad+e.r){e.hp-=damage;e.slow=slow;e.hit=.12;}}
+}
+function explode(x,y,rad,damage,color){
+ effects.push({type:'boom',x,y,r:0,max:rad,t:.35,color});
+ for(const e of enemies){if(Math.hypot(e.x-x,e.y-y)<rad+e.r)e.hp-=damage;}
+ for(let i=0;i<28;i++)particle(x,y,color);
+}
+function dash(){
+ if(!running||player.dash>0)return;
+ let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+ if(!dx&&!dy){dx=Math.cos(aim());dy=Math.sin(aim())} else {let l=Math.hypot(dx,dy);dx/=l;dy/=l}
+ player.x=Math.max(35,Math.min(W-35,player.x+dx*105));player.y=Math.max(55,Math.min(H-35,player.y+dy*105));player.dash=.45;invuln=.45;
+ for(let i=0;i<10;i++)particle(player.x,player.y,'#9b8cff');
+}
+function particle(x,y,color){
+ particles.push({x,y,vx:(Math.random()-.5)*180,vy:(Math.random()-.5)*180,t:.5+Math.random()*.5,color,r:2+Math.random()*3});
+}
+function toast(t){const m=document.getElementById('message');m.textContent=t;m.style.opacity=1;clearTimeout(toast.timer);toast.timer=setTimeout(()=>m.style.opacity=0,1200)}
+function hitPlayer(dmg){
+ if(invuln>0)return;
+ player.hp-=dmg;invuln=.55;
+ for(let i=0;i<12;i++)particle(player.x,player.y,'#ff5577');
+ if(player.hp<=0)endGame();
+}
+function circleRectCollide(cx,cy,r,rect){
+ let x=Math.max(rect.x,Math.min(cx,rect.x+rect.w)),y=Math.max(rect.y,Math.min(cy,rect.y+rect.h));
+ return Math.hypot(cx-x,cy-y)<r;
+}
+function moveEntity(o,dx,dy){
+ let nx=o.x+dx,ny=o.y+dy;
+ if(nx>30&&nx<W-30&&!walls.some(w=>circleRectCollide(nx,o.y,o.r,w)))o.x=nx;
+ if(ny>55&&ny<H-30&&!walls.some(w=>circleRectCollide(o.x,ny,o.r,w)))o.y=ny;
+}
+function cast(){
+ if(!running)return;
+ let s=spells[selected];
+ if(cooldowns[selected]>0||player.mana<s.cost)return;
+ player.mana-=s.cost;cooldowns[selected]=s.cd;s.fire();
+ for(let i=0;i<6;i++)particle(player.x,player.y,s.color);
+}
+function update(dt){
+ if(!running)return;
+ for(let i=0;i<4;i++)cooldowns[i]=Math.max(0,cooldowns[i]-dt);
+ player.mana=Math.min(player.maxMana,player.mana+20*dt);invuln=Math.max(0,invuln-dt);player.dash=Math.max(0,player.dash-dt);
+ let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+ if(dx||dy){let l=Math.hypot(dx,dy);moveEntity(player,dx/l*player.speed*dt,dy/l*player.speed*dt)}
+ if(mouse.down)cast();
+
+ for(const e of enemies){
+   e.hit=Math.max(0,e.hit-dt);e.shoot-=dt;e.slow=Math.max(0,(e.slow||0)-dt);
+   let a=Math.atan2(player.y-e.y,player.x-e.x),d=Math.hypot(player.x-e.x,player.y-e.y);
+   let sp=e.speed*(e.slow?0.45:1);
+   if(e.type==='caster'){
+     if(d>260)moveEntity(e,Math.cos(a)*sp*dt,Math.sin(a)*sp*dt);
+     if(d<190)moveEntity(e,-Math.cos(a)*sp*dt,-Math.sin(a)*sp*dt);
+     if(e.shoot<=0){enemyShot(e);e.shoot=1.6+Math.random()*.8}
+   }else{
+     if(d>e.r+player.r+8)moveEntity(e,Math.cos(a)*sp*dt,Math.sin(a)*sp*dt);
+     else if(e.hit<=0){hitPlayer(e.type==='brute'?18:11);e.hit=.8}
+   }
+ }
+ for(let i=shots.length-1;i>=0;i--){
+   let s=shots[i];s.x+=s.vx*dt;s.y+=s.vy*dt;s.life-=dt;
+   let remove=s.life<=0||s.x<-20||s.x>W+20||s.y<30||s.y>H+20||walls.some(w=>circleRectCollide(s.x,s.y,s.r,w));
+   if(!remove&&!s.enemy){
+     for(const e of enemies){if(Math.hypot(s.x-e.x,s.y-e.y)<s.r+e.r){e.hp-=s.damage;e.hit=.08;for(let k=0;k<5;k++)particle(s.x,s.y,s.color);remove=true;break}}
+   }else if(!remove&&s.enemy&&Math.hypot(s.x-player.x,s.y-player.y)<s.r+player.r){hitPlayer(s.damage);remove=true}
+   if(remove)shots.splice(i,1);
+ }
+ for(let i=enemies.length-1;i>=0;i--){
+   if(enemies[i].hp<=0){let e=enemies[i];shards+=e.type==='brute'?3:1;for(let k=0;k<18;k++)particle(e.x,e.y,e.type==='caster'?'#d28cff':'#ffbd68');enemies.splice(i,1)}
+ }
+ for(let i=effects.length-1;i>=0;i--){effects[i].t-=dt;effects[i].r+=dt*effects[i].max/.35;if(effects[i].t<=0)effects.splice(i,1)}
+ for(let i=particles.length-1;i>=0;i--){let p=particles[i];p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.97;p.vy*=.97;p.t-=dt;if(p.t<=0)particles.splice(i,1)}
+ if(enemies.length===0){roomClearTimer+=dt;if(roomClearTimer>.8){room++;roomClearTimer=0;player.hp=Math.min(player.maxHp,player.hp+15);player.mana=player.maxMana;makeRoom()}}else roomClearTimer=0;
+ updateUI();
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ let grd=ctx.createRadialGradient(W/2,H/2,50,W/2,H/2,Math.max(W,H)*.7);grd.addColorStop(0,'#1a1740');grd.addColorStop(1,'#070915');ctx.fillStyle=grd;ctx.fillRect(0,0,W,H);
+ // floor grid
+ ctx.strokeStyle='#ffffff08';ctx.lineWidth=1;
+ for(let x=0;x<W;x+=50){ctx.beginPath();ctx.moveTo(x,45);ctx.lineTo(x,H);ctx.stroke()}
+ for(let y=50;y<H;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ // arena border
+ ctx.strokeStyle='#7f72d655';ctx.lineWidth=3;ctx.strokeRect(25,48,W-50,H-73);
+ // walls
+ for(const w of walls){ctx.fillStyle='#25294a';ctx.strokeStyle='#5d6495';ctx.lineWidth=2;roundRect(w.x,w.y,w.w,w.h,10);ctx.fill();ctx.stroke()}
+ // effects
+ for(const ef of effects){ctx.globalAlpha=Math.max(0,ef.t/.35);ctx.strokeStyle=ef.color;ctx.lineWidth=6;ctx.beginPath();ctx.arc(ef.x,ef.y,ef.r,0,Math.PI*2);ctx.stroke();if(ef.type==='boom'){ctx.fillStyle=ef.color+'33';ctx.fill()}ctx.globalAlpha=1}
+ // shots
+ for(const s of shots){ctx.shadowBlur=18;ctx.shadowColor=s.color;ctx.fillStyle=s.color;ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0}
+ // enemies
+ for(const e of enemies){
+   ctx.save();ctx.translate(e.x,e.y);
+   ctx.shadowBlur=18;ctx.shadowColor=e.type==='caster'?'#bd71ff':'#ff466b';
+   ctx.fillStyle=e.hit>0?'#fff':e.type==='brute'?'#b33c61':e.type==='caster'?'#8b55bd':'#d94e65';
+   ctx.beginPath();ctx.arc(0,0,e.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
+   ctx.fillStyle='#0a0b16';ctx.beginPath();ctx.arc(-5,-2,3,0,Math.PI*2);ctx.arc(5,-2,3,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle='#0008';ctx.fillRect(-e.r,-e.r-9,e.r*2,4);ctx.fillStyle='#65e18b';ctx.fillRect(-e.r,-e.r-9,e.r*2*Math.max(0,e.hp/e.maxHp),4);
+   ctx.restore();
+ }
+ // player
+ ctx.save();ctx.translate(player.x,player.y);ctx.rotate(aim()+Math.PI/2);
+ ctx.shadowBlur=25;ctx.shadowColor='#8270ff';ctx.fillStyle=invuln>0?'#fff':'#9b8cff';
+ ctx.beginPath();ctx.moveTo(0,-22);ctx.lineTo(17,13);ctx.lineTo(0,22);ctx.lineTo(-17,13);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#242044';ctx.beginPath();ctx.arc(0,3,9,0,Math.PI*2);ctx.fill();
+ ctx.restore();
+ // particles
+ for(const p of particles){ctx.globalAlpha=Math.max(0,p.t);ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1}
+}
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function updateUI(){
+ document.getElementById('hp').style.width=(player.hp/player.maxHp*100)+'%';
+ document.getElementById('mana').style.width=(player.mana/player.maxMana*100)+'%';
+ document.getElementById('stats').textContent=`Room ${room} • ${shards} shards • ${Math.ceil(player.hp)} HP`;
+}
+function endGame(){
+ running=false;
+ document.getElementById('final').textContent=`You reached chamber ${room} with ${shards} arcane shards.`;
+ document.getElementById('overlay').style.display='flex';document.getElementById('start').style.display='none';document.getElementById('gameover').style.display='block';
+}
+document.getElementById('startBtn').onclick=()=>{reset();running=true;document.getElementById('overlay').style.display='none'};
+document.getElementById('restartBtn').onclick=()=>{reset();running=true;document.getElementById('overlay').style.display='none';document.getElementById('start').style.display='block';document.getElementById('gameover').style.display='none'};
+let last=performance.now();
+function loop(t){let dt=Math.min(.033,(t-last)/1000);last=t;update(dt);draw();requestAnimationFrame(loop)}
+loop(last);
+</script>
+</body>
+</html>
